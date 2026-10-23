@@ -63,4 +63,35 @@ const getStats = asyncHandler(async (req, res) => {
   })
 })
 
-module.exports = { getStats }
+/**
+ * Gains d'abonnement (paiements réussis uniquement) regroupés par
+ * semaine / mois / année EN COURS. Utilisé par le compteur du
+ * tableau de bord admin.
+ */
+const getGainsAbonnement = asyncHandler(async (req, res) => {
+  const [semaine, mois, annee] = await Promise.all([
+    pool.query(`
+      SELECT COALESCE(SUM(montant), 0) AS total, COUNT(*) AS nombre
+      FROM paiement
+      WHERE statut = 'Succes'
+        AND date_paiement >= date_trunc('week', CURRENT_DATE)`),
+    pool.query(`
+      SELECT COALESCE(SUM(montant), 0) AS total, COUNT(*) AS nombre
+      FROM paiement
+      WHERE statut = 'Succes'
+        AND date_trunc('month', date_paiement) = date_trunc('month', CURRENT_DATE)`),
+    pool.query(`
+      SELECT COALESCE(SUM(montant), 0) AS total, COUNT(*) AS nombre
+      FROM paiement
+      WHERE statut = 'Succes'
+        AND date_trunc('year', date_paiement) = date_trunc('year', CURRENT_DATE)`),
+  ])
+
+  res.json({
+    semaine: { montant: parseInt(semaine.rows[0].total, 10), nombre: parseInt(semaine.rows[0].nombre, 10) },
+    mois:    { montant: parseInt(mois.rows[0].total, 10),    nombre: parseInt(mois.rows[0].nombre, 10) },
+    annee:   { montant: parseInt(annee.rows[0].total, 10),   nombre: parseInt(annee.rows[0].nombre, 10) },
+  })
+})
+
+module.exports = { getStats, getGainsAbonnement }

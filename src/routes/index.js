@@ -207,5 +207,6 @@ router.get ('/admin/users',       authMiddleware, adminMiddleware, users.getAllU
 router.get ('/admin/users/:id',   authMiddleware, adminMiddleware, users.getUserById)
 router.patch('/admin/users/:id/toggle', authMiddleware, adminMiddleware, users.toggleUserActive)
 router.get ('/stats',             authMiddleware, adminMiddleware, stats.getStats)
+router.get ('/stats/gains-abonnement', authMiddleware, adminMiddleware, stats.getGainsAbonnement)
 
 module.exports = router
