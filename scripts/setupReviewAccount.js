@@ -14,15 +14,16 @@ async function main() {
   const db = await pool.connect()
   try {
     await db.query('BEGIN')
+    await db.query('ALTER TABLE client ADD COLUMN IF NOT EXISTS is_review_account BOOLEAN NOT NULL DEFAULT FALSE')
     const found = await db.query(
-      'SELECT u.id, c.id_client, c.nom_complet, a.id_admin FROM utilisateur u LEFT JOIN client c ON c.id_client = u.id LEFT JOIN admin a ON a.id_admin = u.id WHERE u.telephone = $1 FOR UPDATE OF u',
+      'SELECT u.id, c.id_client, c.nom_complet, c.is_review_account, a.id_admin FROM utilisateur u LEFT JOIN client c ON c.id_client = u.id LEFT JOIN admin a ON a.id_admin = u.id WHERE u.telephone = $1 FOR UPDATE OF u',
       [telephone]
     )
     let clientId
     if (found.rows[0]) {
       const row = found.rows[0]
-      if (row.id_admin || !row.id_client || row.nom_complet !== name) {
-        throw new Error('Ce numéro appartient déjà à un autre compte. Utilisez un numéro dédié au test.')
+      if (row.id_admin || !row.id_client || !row.is_review_account || row.nom_complet !== name) {
+        throw new Error('Ce numéro existe déjà et n’est pas marqué comme compte de revue. Choisissez un numéro libre dédié au test.')
       }
       clientId = row.id_client
     } else {
@@ -33,7 +34,7 @@ async function main() {
       )
       clientId = user.rows[0].id
       await db.query(
-        'INSERT INTO client (id_client, nom_complet, code_otp) VALUES ($1, $2, $3)',
+        'INSERT INTO client (id_client, nom_complet, code_otp, is_review_account) VALUES ($1, $2, $3, TRUE)',
         [clientId, name, otp]
       )
     }

@@ -117,7 +117,8 @@ const login = asyncHandler(async (req, res) => {
   }
 
   const { rows } = await pool.query(
-    `SELECT u.id, u.est_actif, c.id_client
+    `SELECT u.id, u.est_actif, c.id_client,
+            COALESCE((to_jsonb(c)->>'is_review_account')::boolean, FALSE) AS is_review_account
      FROM utilisateur u
      JOIN client c ON c.id_client = u.id
      WHERE u.telephone = $1`,
@@ -128,7 +129,7 @@ const login = asyncHandler(async (req, res) => {
   if (!user.est_actif) return res.status(403).json({ message: 'Compte désactivé' })
 
   // Compte de revue : OTP stable défini dans les variables Railway, sans SMS.
-  if (isReviewAccountPhone(telephone)) {
+  if (isReviewAccountPhone(telephone) && user.is_review_account) {
     if (!/^\d{4}$/.test(REVIEW_CLIENT_OTP || '')) return res.status(503).json({ message: 'Compte de revue mal configuré' })
     await pool.query('UPDATE client SET code_otp = $1 WHERE id_client = $2', [REVIEW_CLIENT_OTP, user.id_client])
     return res.json({ message: 'Compte de test : utilisez le code indiqué dans les instructions de revue.', telephone })
@@ -148,9 +149,8 @@ const resendOtp = asyncHandler(async (req, res) => {
 
   if (isReviewAccountPhone(telephone)) {
     if (!/^\d{4}$/.test(REVIEW_CLIENT_OTP || '')) return res.status(503).json({ message: 'Compte de revue mal configuré' })
-    const result = await pool.query('UPDATE client SET code_otp = $1 WHERE id_client = (SELECT id FROM utilisateur WHERE telephone = $2)', [REVIEW_CLIENT_OTP, telephone.trim()])
-    if (!result.rowCount) return res.status(404).json({ message: 'Utilisateur introuvable' })
-    return res.json({ message: 'Compte de test : utilisez le code indiqué dans les instructions de revue.' })
+    const result = await pool.query("UPDATE client c SET code_otp = $1 WHERE c.id_client = (SELECT id FROM utilisateur WHERE telephone = $2) AND COALESCE((to_jsonb(c)->>'is_review_account')::boolean, FALSE)", [REVIEW_CLIENT_OTP, telephone.trim()])
+    if (result.rowCount) return res.json({ message: 'Compte de test : utilisez le code indiqué dans les instructions de revue.' })
   }
 
   const otp = genererOtp()
@@ -195,19 +195,18 @@ const adminLogin = asyncHandler(async (req, res) => {
 
 
 const deleteOwnAccount = asyncHandler(async (req, res) => {
-  const telephone = req.user.telephone?.trim()
-  if (REVIEW_CLIENT_PHONE && telephone === REVIEW_CLIENT_PHONE) {
-    return res.status(403).json({ message: 'Le compte de revue ne peut pas être supprimé' })
-  }
-
   const db = await pool.connect()
   try {
     await db.query('BEGIN')
-    const result = await db.query('SELECT id_client FROM client WHERE id_client = $1 FOR UPDATE', [req.user.id])
+    const result = await db.query("SELECT c.id_client, COALESCE((to_jsonb(c)->>'is_review_account')::boolean, FALSE) AS is_review_account FROM client c WHERE c.id_client = $1 FOR UPDATE", [req.user.id])
     const client = result.rows[0]
     if (!client) {
       await db.query('ROLLBACK')
       return res.status(403).json({ message: 'La suppression est réservée aux comptes clients' })
+    }
+    if (client.is_review_account) {
+      await db.query('ROLLBACK')
+      return res.status(403).json({ message: 'Le compte de revue ne peut pas être supprimé' })
     }
 
     const column = await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'paiement' AND column_name = 'id_client') AS exists")
