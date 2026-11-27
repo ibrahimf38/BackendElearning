@@ -5,6 +5,14 @@ const { generateToken } = require('../middleware/auth')
 const { asyncHandler }  = require('../middleware/errorHandler')
 const smsService = require('../services/smsService')
 
+const REVIEW_ACCOUNT_ENABLED = process.env.REVIEW_ACCOUNT_ENABLED === 'true'
+const REVIEW_CLIENT_PHONE = process.env.REVIEW_CLIENT_PHONE?.trim()
+const REVIEW_CLIENT_OTP = process.env.REVIEW_CLIENT_OTP
+
+function isReviewAccountPhone(telephone) {
+  return REVIEW_ACCOUNT_ENABLED && REVIEW_CLIENT_PHONE && telephone?.trim() === REVIEW_CLIENT_PHONE
+}
+
 // ── Utilitaire OTP ────────────────────────────────────────────
 function genererOtp() {
   return Math.floor(1000 + Math.random() * 9000).toString() // 4 chiffres
@@ -119,10 +127,16 @@ const login = asyncHandler(async (req, res) => {
   if (!user) return res.status(404).json({ message: "Aucun compte avec ce numéro. Inscrivez-vous d'abord." })
   if (!user.est_actif) return res.status(403).json({ message: 'Compte désactivé' })
 
-  // Envoyer OTP pour la vérification à chaque connexion
+  // Compte de revue : OTP stable défini dans les variables Railway, sans SMS.
+  if (isReviewAccountPhone(telephone)) {
+    if (!/^\d{4}$/.test(REVIEW_CLIENT_OTP || '')) return res.status(503).json({ message: 'Compte de revue mal configuré' })
+    await pool.query('UPDATE client SET code_otp = $1 WHERE id_client = $2', [REVIEW_CLIENT_OTP, user.id_client])
+    return res.json({ message: 'Compte de test : utilisez le code indiqué dans les instructions de revue.', telephone })
+  }
+
   const otp = genererOtp()
-  await pool.query(`UPDATE client SET code_otp = $1 WHERE id_client = $2`, [otp, user.id_client])
-  await envoyerSms(telephone, `Votre code de connexion Elearning-Mali : ${otp}`)
+  await pool.query('UPDATE client SET code_otp = $1 WHERE id_client = $2', [otp, user.id_client])
+  await envoyerSms(telephone, 'Votre code de connexion Elearning-Mali : ' + otp)
 
   res.json({ message: 'Code OTP envoyé par SMS.', telephone })
 })
@@ -132,15 +146,17 @@ const resendOtp = asyncHandler(async (req, res) => {
   const { telephone } = req.body
   if (!telephone) return res.status(400).json({ message: 'Téléphone requis' })
 
-  const otp = genererOtp()
-  const { rowCount } = await pool.query(
-    `UPDATE client SET code_otp = $1
-     WHERE id_client = (SELECT id FROM utilisateur WHERE telephone = $2)`,
-    [otp, telephone]
-  )
-  if (!rowCount) return res.status(404).json({ message: 'Utilisateur introuvable' })
+  if (isReviewAccountPhone(telephone)) {
+    if (!/^\d{4}$/.test(REVIEW_CLIENT_OTP || '')) return res.status(503).json({ message: 'Compte de revue mal configuré' })
+    const result = await pool.query('UPDATE client SET code_otp = $1 WHERE id_client = (SELECT id FROM utilisateur WHERE telephone = $2)', [REVIEW_CLIENT_OTP, telephone.trim()])
+    if (!result.rowCount) return res.status(404).json({ message: 'Utilisateur introuvable' })
+    return res.json({ message: 'Compte de test : utilisez le code indiqué dans les instructions de revue.' })
+  }
 
-  await envoyerSms(telephone, `Nouveau code Elearning-Mali : ${otp}`)
+  const otp = genererOtp()
+  const result = await pool.query('UPDATE client SET code_otp = $1 WHERE id_client = (SELECT id FROM utilisateur WHERE telephone = $2)', [otp, telephone])
+  if (!result.rowCount) return res.status(404).json({ message: 'Utilisateur introuvable' })
+  await envoyerSms(telephone, 'Nouveau code Elearning-Mali : ' + otp)
   res.json({ message: 'Nouveau code OTP envoyé' })
 })
 
@@ -176,4 +192,40 @@ const adminLogin = asyncHandler(async (req, res) => {
   })
 })
 
-module.exports = { register, verifyOtp, login, resendOtp, adminLogin }
+
+
+const deleteOwnAccount = asyncHandler(async (req, res) => {
+  const telephone = req.user.telephone?.trim()
+  if (REVIEW_CLIENT_PHONE && telephone === REVIEW_CLIENT_PHONE) {
+    return res.status(403).json({ message: 'Le compte de revue ne peut pas être supprimé' })
+  }
+
+  const db = await pool.connect()
+  try {
+    await db.query('BEGIN')
+    const result = await db.query('SELECT id_client FROM client WHERE id_client = $1 FOR UPDATE', [req.user.id])
+    const client = result.rows[0]
+    if (!client) {
+      await db.query('ROLLBACK')
+      return res.status(403).json({ message: 'La suppression est réservée aux comptes clients' })
+    }
+
+    const column = await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'paiement' AND column_name = 'id_client') AS exists")
+    if (column.rows[0].exists) {
+      await db.query('DELETE FROM paiement WHERE id_client = $1', [client.id_client])
+    } else {
+      await db.query('DELETE FROM paiement WHERE id_transaction IN (SELECT id_transaction FROM abonnement WHERE id_client = $1)', [client.id_client])
+    }
+
+    await db.query('DELETE FROM utilisateur WHERE id = $1', [client.id_client])
+    await db.query('COMMIT')
+    res.json({ message: 'Votre compte et les données qui lui sont associées ont été supprimés.' })
+  } catch (err) {
+    await db.query('ROLLBACK')
+    throw err
+  } finally {
+    db.release()
+  }
+})
+
+module.exports = { register, verifyOtp, login, resendOtp, adminLogin, deleteOwnAccount }

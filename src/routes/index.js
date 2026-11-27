@@ -128,6 +128,7 @@ router.post('/auth/login',             auth.login)
 router.post('/auth/verify-otp',        auth.verifyOtp)
 router.post('/auth/resend-otp',        auth.resendOtp)
 router.post('/auth/admin/login',       auth.adminLogin)
+router.delete('/auth/account', authMiddleware, auth.deleteOwnAccount)
 
 // ══════════════════════════════════════════════════════════════
 // FILTRAGE — Domaines / Niveaux / Matières (PUBLIC lecture)
