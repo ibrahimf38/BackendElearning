@@ -198,17 +198,12 @@ const deleteOwnAccount = asyncHandler(async (req, res) => {
   const db = await pool.connect()
   try {
     await db.query('BEGIN')
-    const result = await db.query("SELECT c.id_client, COALESCE((to_jsonb(c)->>'is_review_account')::boolean, FALSE) AS is_review_account FROM client c WHERE c.id_client = $1 FOR UPDATE", [req.user.id])
+    const result = await db.query("SELECT c.id_client FROM client c WHERE c.id_client = $1 FOR UPDATE", [req.user.id])
     const client = result.rows[0]
     if (!client) {
       await db.query('ROLLBACK')
       return res.status(403).json({ message: 'La suppression est réservée aux comptes clients' })
     }
-    if (client.is_review_account) {
-      await db.query('ROLLBACK')
-      return res.status(403).json({ message: 'Le compte de revue ne peut pas être supprimé' })
-    }
-
     const column = await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'paiement' AND column_name = 'id_client') AS exists")
     if (column.rows[0].exists) {
       await db.query('DELETE FROM paiement WHERE id_client = $1', [client.id_client])
