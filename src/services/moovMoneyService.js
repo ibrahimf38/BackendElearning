@@ -26,7 +26,7 @@ const fetch = global.fetch || require('node-fetch')
  *   MOOV_MONEY_PASSWORD     = Moov@2026!
  *   MOOV_MONEY_SHORTCODE    = 99789716   (gardé pour info/logs — la spec
  *                                          ne le demande dans aucun body)
- *   MOOV_MONEY_BASE_URL     = https://testbed.moovmoney.ml:38443
+ *   MOOV_MONEY_BASE_URL     = https://testbed.moovmoney.ml:38443 pro https://api.moovmoney.ml:38443/
  *   (en production, remplacer BASE_URL par l'URL de prod fournie par Moov)
  */
 class MoovMoneyService {
@@ -35,7 +35,7 @@ class MoovMoneyService {
     this.password  = process.env.MOOV_MONEY_PASSWORD
     this.shortcode = process.env.MOOV_MONEY_SHORTCODE
     this.baseUrl   = process.env.MOOV_MONEY_BASE_URL
-                     || 'https://testbed.moovmoney.ml:38443'
+                     || 'https://api.moovmoney.ml:38443/'
   }
 
   get _isConfigured() {
